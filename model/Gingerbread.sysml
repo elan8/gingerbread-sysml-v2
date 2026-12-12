@@ -1,282 +1,241 @@
 package Gingerbread {
     private import ScalarValues::*;
-    private import SI::mm;
-    private import SI::s;
-    private import ISQ::DurationValue;
-    private import ISQ::LengthValue;
+    private import ISQ::*;
+    private import SI::*;
     private import GingerbreadProcess::*;
     private import RequirementDerivation::*;
 
-    item def MarketOrder { attribute requiredTrays : Integer; }
+    item def MarketOrder { attribute cookies : Integer; }
     item def DoughBatch;
-    item def DoughSheet;
     item def IcingSupply;
-    item def OperatorCommand;
-    item def MachineStatus;
 
     item def Tray {
-        attribute trayId : Integer;
-        attribute cookieCount : Integer;
+        attribute cookies : Integer = 24;
+        attribute maxCookieSurfaceTemperature : ThermodynamicTemperatureValue {
+            doc /* Highest of the surface temperatures measured for every
+                 * cookie on this tray at the icing machine's infeed. */
+        }
     }
-
-    item def EmptyTray :> Tray;
-    item def UnbakedTray :> Tray;
+    item def CutTray :> Tray;
     item def BakedTray :> Tray;
-    item def CooledTray :> BakedTray;
-    item def DecoratedTray :> Tray;
+    item def IcedTray :> Tray;
+    item def PackedTray :> Tray;
 
-    item def HandoffMessage { attribute trayId : Integer; }
-    item def ReserveSlot :> HandoffMessage;
-    item def TrayArrived :> HandoffMessage;
-    item def PauseDecorator :> OperatorCommand;
-    item def ResumeDecorator :> OperatorCommand;
-    item def SlotReserved :> HandoffMessage { attribute slotId : Integer; }
-    item def TrayAccepted :> HandoffMessage;
-
-    port def TrayHandoff {
-        out item tray : CooledTray;
-        out item reserve : ReserveSlot;
-        out item arrived : TrayArrived;
-        in item reserved : SlotReserved;
-        in item accepted : TrayAccepted;
+    port def TrayOut {
+        out item tray : Tray;
     }
 
-    interface def TrayHandoffInterface {
-        doc /* The arrow on the back of the envelope, written down.
-             * Hearth asks for a place before it bakes, Sugar & Snow grants
-             * it, the cooled tray and its arrival notice cross together,
-             * and the decorator answers with exactly one acceptance. */
-        end bakerSide : TrayHandoff;
-        end decoratorSide : ~TrayHandoff;
-        flow of ReserveSlot from bakerSide.reserve to decoratorSide.reserve;
-        flow of SlotReserved from decoratorSide.reserved to bakerSide.reserved;
-        flow of CooledTray from bakerSide.tray to decoratorSide.tray;
-        flow of TrayArrived from bakerSide.arrived to decoratorSide.arrived;
-        flow of TrayAccepted from decoratorSide.accepted to bakerSide.accepted;
+    interface def TrayHandoff {
+        doc /* The arrow on the back of the envelope, written down. The tray
+             * that crosses it carries the property nobody wrote down at
+             * first: the highest cookie surface temperature on the tray. */
+        end ovenLine : TrayOut;
+        end icingMachine : ~TrayOut;
+        flow of Tray from ovenLine.tray to icingMachine.tray;
     }
 
-    port def FinishedTrays { out item tray : DecoratedTray; }
+    port def FinishedTrays { out item tray : IcedTray; }
     port def OrderInput { in item order : MarketOrder; }
     port def MaterialsInput {
         in item dough : DoughBatch;
-        in item emptyTray : EmptyTray;
         in item icing : IcingSupply;
     }
-    port def OperatorInterface {
-        in item command : OperatorCommand;
-        out item status : MachineStatus;
-    }
 
-    part def HandoffSpecification {
-        attribute trayLength : LengthValue;
-        attribute trayWidth : LengthValue;
+    part def LineSpecification {
+        doc /* The agreed values of the line, as signed in the envelope,
+             * version two. */
         attribute cookiesPerTray : Integer;
-        attribute stagingPlaces : Integer;
-        attribute bakingInterval : DurationValue;
-        attribute decoratingTime : DurationValue;
-        attribute openingOrderTrays : Integer;
-        attribute rehearsalCutoff : DurationValue;
+        attribute trayInterval : DurationValue;
+        attribute bakeTime : DurationValue;
+        attribute ovenTemperature : ThermodynamicTemperatureValue;
+        attribute coolingPlaces : Integer;
+        attribute coolingTimeStillAir : DurationValue;
+        attribute coolingTimeWithFans : DurationValue;
+        attribute icingTime : DurationValue;
+        attribute setTime : DurationValue;
+        attribute readyToIce : ThermodynamicTemperatureValue;
+        attribute dailyCookies : Integer;
+        attribute requiredTraysPerShift : Integer;
+        attribute shiftLength : DurationValue;
+        assert constraint minimumWholeTrayCount {
+            (requiredTraysPerShift - 1) * cookiesPerTray < dailyCookies and
+            requiredTraysPerShift * cookiesPerTray >= dailyCookies
+        }
     }
 
-    part rehearsalSpec : HandoffSpecification {
-        attribute :>> trayLength = 300 [mm];
-        attribute :>> trayWidth = 200 [mm];
+    part lineSpec : LineSpecification {
         attribute :>> cookiesPerTray = 24;
-        attribute :>> stagingPlaces = 2;
-        attribute :>> bakingInterval = 240 [s];
-        attribute :>> decoratingTime = 192 [s];
-        attribute :>> openingOrderTrays = 4;
-        attribute :>> rehearsalCutoff = 1500 [s];
+        attribute :>> trayInterval = 240 [s];
+        attribute :>> bakeTime = 600 [s];
+        attribute :>> ovenTemperature = 175 ['°C_abs'];
+        attribute :>> coolingPlaces = 3;
+        attribute :>> coolingTimeStillAir = 1200 [s];
+        attribute :>> coolingTimeWithFans = 720 [s];
+        attribute :>> icingTime = 192 [s];
+        attribute :>> setTime = 3600 [s];
+        attribute :>> readyToIce = 25 ['°C_abs'];
+        attribute :>> dailyCookies = 2500;
+        attribute :>> requiredTraysPerShift = 105;
+        attribute :>> shiftLength = 28800 [s];
     }
 
-    part def DoughSheeter;
-    part def CutterAndTrayLoader;
-    part def BatchOven;
-    part def CoolingConveyor;
-    part def BakeryController;
-    part def TrayIntakeGuide;
-    part def AccumulationConveyor {
-        doc /* Independently stopped, single-tray conveyor zones in FIFO
-             * order. A zone is available only when empty and unreserved.
-             * The icing head and the upstream discharge are outside this
-             * buffer. */
-        attribute positions : Integer;
+    part def SheeterAndCutter;
+    part def TunnelOven;
+    part def CoolingConveyor {
+        doc /* Moves baked trays from the oven to the icing machine. A tray
+             * stays on it for its number of places times the time between
+             * trays. */
+        attribute places : Integer;
     }
-    part def IcingStation;
-    part def FinishInspectionStation;
+    part def FanSection {
+        doc /* Forced-air cooling over the cooling conveyor. Offered as an
+             * option in Hearth's quote, crossed out, and fitted after the
+             * first joint run. */
+    }
+    part def InfeedStop;
+    part def InfeedThermometer {
+        doc /* Scan each cookie surface and report the highest temperature
+             * on the tray. Repeat the scan when a tray is held. */
+    }
+    part def IcingHead;
 
-    part def BakingMachine {
-        doc /* Hearth Workshop cuts and bakes the figures, cools the trays
-             * and presents them to the shared handoff. */
-        port outlet : TrayHandoff;
-        port operator : OperatorInterface;
-        part sheeter : DoughSheeter;
-        part cutterAndLoader : CutterAndTrayLoader;
-        part oven : BatchOven;
-        part cooling : CoolingConveyor;
-        part bakeController : BakeryController;
+    part def OvenLine {
+        doc /* Hearth Workshop sheets and cuts the dough, bakes the trays and
+             * cools them on the way to the handoff. */
+        attribute trayInterval : DurationValue;
+        attribute coolingPlaces : Integer;
+        attribute coolingTime : DurationValue;
+        assert constraint coolingFits { coolingPlaces * trayInterval >= coolingTime }
+        assert constraint coversDailyOrders {
+            lineSpec.shiftLength >= lineSpec.requiredTraysPerShift * trayInterval
+        }
+        port outlet : TrayOut;
+        part sheeterAndCutter : SheeterAndCutter;
+        part oven : TunnelOven;
+        part cooling : CoolingConveyor {
+            attribute :>> places = coolingPlaces;
+        }
+        part fans : FanSection[0..1];
         perform action prepareTray : PrepareCooledTray;
         bind outlet.tray = prepareTray.cooled;
-        bind outlet.reserved = prepareTray.grant;
-        allocate prepareTray.sheetDough to sheeter;
-        allocate prepareTray.cutAndLoad to cutterAndLoader;
-        allocate prepareTray.commitBake to oven;
-        allocate prepareTray.commitBake to bakeController;
-        allocate prepareTray.coolOnConveyor to cooling;
-        allocate prepareTray.verifyReadyForIcing to bakeController;
+        allocate prepareTray.sheetAndCut to sheeterAndCutter;
+        allocate prepareTray.bake to oven;
+        allocate prepareTray.cool to cooling;
     }
 
-    part def DecoratingMachine {
-        doc /* Sugar & Snow owns the accumulation conveyor and icing head.
-             * It accepts cooled trays, then pipes and checks the icing
-             * before presenting the result. */
-        port intake : ~TrayHandoff;
+    part def IcingMachine {
+        doc /* Sugar & Snow pipes two eyes, a smile and three buttons on every
+             * gingerbread man in royal icing. It scans every cookie as its
+             * tray comes in and holds the tray if any cookie is too warm. */
+        port intake : ~TrayOut;
         port outlet : FinishedTrays;
-        port operator : OperatorInterface;
-        part guide : TrayIntakeGuide;
-        part bufferConveyor : AccumulationConveyor {
-            attribute :>> positions = rehearsalSpec.stagingPlaces;
-        }
-        part icingHead : IcingStation;
-        part inspection : FinishInspectionStation;
-        part slotController : GingerbreadControl::HandoffController;
-        perform action decorateTray : DecorateAndInspectTray;
-        perform action recover : RecoverFromIcingPause;
-        bind intake.tray = decorateTray.cooled;
-        bind intake.reserved = decorateTray.grant;
-        bind intake.accepted = decorateTray.accepted;
-        bind outlet.tray = decorateTray.saleable;
-        allocate decorateTray.checkIdentityAndOrientation to guide;
-        allocate decorateTray.holdForCorrection to guide;
-        allocate decorateTray.stageAndAcknowledge to bufferConveyor;
-        allocate decorateTray.stageAndAcknowledge to slotController;
-        allocate decorateTray.indexAtIcingHead to icingHead;
-        allocate decorateTray.pipeIcing to icingHead;
-        allocate decorateTray.inspectFinish to inspection;
-        allocate recover.freezeNewGrants to slotController;
-        allocate recover.clearNozzle to icingHead;
-        allocate recover.checkIcingAndReconcileTrayIds to slotController;
-        allocate recover.resumeAndRestoreGrants to slotController;
+        part stop : InfeedStop;
+        part thermometer : InfeedThermometer;
+        part head : IcingHead;
+        perform action iceTray : IceCooledTray;
+        bind intake.tray = iceTray.cooled;
+        bind outlet.tray = iceTray.iced;
+        allocate iceTray.measure to thermometer;
+        allocate iceTray.holdUntilCooled to stop;
+        allocate iceTray.pipeIcing to head;
     }
 
-    part def DemonstrationLine {
+    part def ProductionLine {
         port orders : OrderInput;
         port materials : MaterialsInput;
         port finished : FinishedTrays;
-        part baker : BakingMachine;
-        part decorator : DecoratingMachine;
-        ref part handoffSpec = rehearsalSpec;
-        interface <'IF-01'> handoff : TrayHandoffInterface
-            connect bakerSide ::> baker.outlet to decoratorSide ::> decorator.intake {
-            doc /* Automatic transfer from the baker's cooling conveyor to
-                 * the decorator's buffer conveyor. A full buffer prevents
-                 * admission at the boundary. The slot grant and acceptance
-                 * notice coordinate tray movement and custody. */
+        part ovenLine : OvenLine {
+            attribute :>> trayInterval = lineSpec.trayInterval;
+            attribute :>> coolingPlaces = lineSpec.coolingPlaces;
+            attribute :>> coolingTime = lineSpec.coolingTimeWithFans;
+            part :>> fans[1];
         }
-        perform action makeTray : ProduceTrayWithBothMachines;
-        bind makeTray.order = orders.order;
-        bind makeTray.dough = materials.dough;
-        bind makeTray.emptyTray = materials.emptyTray;
-        bind makeTray.icing = materials.icing;
-        bind makeTray.requestSlot.request = baker.outlet.reserve;
-        bind makeTray.grantSlot.request = decorator.intake.reserve;
-        bind makeTray.grantSlot.grant = decorator.intake.reserved;
-        bind makeTray.bakeAndCool.cooled = baker.outlet.tray;
-        bind makeTray.decorateAndInspect.cooled = decorator.intake.tray;
-        bind makeTray.decorateAndInspect.accepted = decorator.intake.accepted;
-        bind makeTray.decorateAndInspect.saleable = decorator.outlet.tray;
-        bind finished.tray = makeTray.finished;
-        allocate makeTray.requestSlot to baker.bakeController;
-        allocate makeTray.grantSlot to decorator.slotController;
-        allocate makeTray.bakeAndCool to baker;
-        allocate makeTray.decorateAndInspect to decorator;
-        allocate makeTray.releaseForMarket to decorator;
+        part icingMachine : IcingMachine;
+        interface handoff : TrayHandoff
+            connect ovenLine ::> ovenLine.outlet to icingMachine ::> icingMachine.intake {
+            doc /* Hearth owns the tray until it enters the icing machine.
+                 * Sugar & Snow measures it there and ices it only when it
+                 * is cooled, as IF-01 defines. */
+        }
+        perform action makeGingerbread : MakeGingerbread;
+        bind makeGingerbread.dough = materials.dough;
+        bind makeGingerbread.icing = materials.icing;
+        bind finished.tray = makeGingerbread.iced;
+        allocate makeGingerbread.prepare to ovenLine;
+        allocate makeGingerbread.ice to icingMachine;
     }
 
-    part demonstration : DemonstrationLine;
+    part line : ProductionLine;
 
     requirement <'CR-01'> TreeLightingPromise {
-        subject line : DemonstrationLine;
+        subject line : ProductionLine;
         doc /* On live television, Sam Bennett promised every child in
-             * Hollybell a gingerbread cookie at the Christmas tree lighting.
-             * The line must release four trays of correctly iced cookies
-             * within 25 minutes of the first cooled tray reaching the handoff. */
+             * Hollybell an iced gingerbread man when the Christmas tree
+             * lights up on the green: 96 cookies, four trays of 24, on the
+             * table at five o'clock with their icing set. */
     }
 
-    requirement <'CR-02'> RecoverableShow {
-        subject line : DemonstrationLine;
-        doc /* The workshops need to pause icing and resume the demonstration
-             * with every committed tray accounted for. */
+    requirement <'CR-02'> DailyOrders {
+        subject line : ProductionLine;
+        doc /* Since the national prize, orders run to 2,500 cookies a day,
+             * made in one eight-hour shift, from the Monday after the tree
+             * lighting. */
     }
 
-    requirement <'CR-03'> PrizeDemand {
-        subject line : DemonstrationLine;
-        doc /* Since the national prize, orders run to 2,500 figures a day.
-             * Over one eight-hour shift, the line's nominal rate must cover
-             * that demand. This is the spreadsheet check: it says nothing
-             * about pauses or queues. */
-        attribute dailyFigures : Integer = 2500;
-        attribute shiftLength : DurationValue = 28800 [s];
+    requirement <'SR-01'> TrayRate {
+        subject line : ProductionLine;
+        doc /* Deliver at least 105 complete trays of 24 iced gingerbread men
+             * per eight-hour shift to cover the daily order of 2,500. */
         require constraint {
-            rehearsalSpec.cookiesPerTray * shiftLength >= dailyFigures * rehearsalSpec.bakingInterval
+            lineSpec.shiftLength >= lineSpec.requiredTraysPerShift * lineSpec.trayInterval
         }
     }
 
-    requirement <'SR-01'> DemonstrationOutput {
-        subject line : DemonstrationLine;
-        doc /* Complete four trays, each planned for 24 figures, by the
-             * inclusive 25-minute cutoff in the reference rehearsal. */
-        attribute requiredTrays : Integer = rehearsalSpec.openingOrderTrays;
-        attribute cutoff : DurationValue = rehearsalSpec.rehearsalCutoff;
-        attribute completedTraysByCutoff : Integer {
-            doc /* Count decoration completions at or before cutoff in the
-                 * tray-flow simulation. Check physical finish separately. */
-        }
-        require constraint { completedTraysByCutoff >= requiredTrays }
+    requirement <'SR-02'> CoolingFitsTheConveyor {
+        subject ovenLine : OvenLine;
+        doc /* Every tray reaches the icing machine cooled, as IF-01 defines,
+             * at the tray rate of SR-01: the time a tray spends on the
+             * cooling conveyor is at least the time it needs to cool. */
+        require constraint { lineSpec.coolingPlaces * lineSpec.trayInterval >= lineSpec.coolingTimeWithFans }
     }
 
-    requirement <'SR-02'> ProtectedCapacity {
-        subject controller : GingerbreadControl::HandoffController;
-        doc /* Grant a staging reservation only while a place is free and
-             * icing is running. Preserve outstanding reservations when
-             * decorating pauses. Hearth commits a bake only against a grant. */
+    requirement <'SR-03'> IceOnlyCooledTrays {
+        subject icingMachine : IcingMachine;
+        doc /* Scan the surface of every cookie at the icing machine's infeed.
+             * Hold a warm tray and scan it again before release. Ice only
+             * when all cookies meet IF-01. */
     }
 
-    requirement <'SR-03'> SingleAcceptance {
-        subject controller : GingerbreadControl::HandoffController;
-        doc /* Acknowledge a committed tray once. Repeating its arrival after
-             * a pause shall leave its acceptance count unchanged. */
+    requirement <'SR-04'> SetBeforePacking {
+        subject line : ProductionLine;
+        doc /* Let the royal icing set for an hour before trays are stacked
+             * or packed. */
     }
 
-    requirement <'SR-04'> VerifyTrayPresentation {
-        subject line : DemonstrationLine;
-        doc /* Verify the tray identity and leading edge against the grant
-             * before accepting it. Retain the grant while a reversible
-             * presentation error is corrected. */
+    requirement <'IF-01'> CooledMeansReadyToIce {
+        doc /* The highest cookie surface temperature on the tray, measured
+             * at the icing machine's infeed, is at most 25 °C. */
+        subject tray : Tray;
+        require constraint { tray.maxCookieSurfaceTemperature <= lineSpec.readyToIce }
     }
 
-    requirement <'SR-05'> CheckBeforeRelease {
-        subject line : DemonstrationLine;
-        doc /* Release only trays that pass the agreed icing and breakage
-             * checks. Identify held trays and record their disposition. */
+    #derivation connection OrderNeed {
+        end #original ::> DailyOrders;
+        end #derive ::> TrayRate;
+        end #derive ::> CoolingFitsTheConveyor;
     }
-
-    #derivation connection OutputNeed {
+    #derivation connection PromiseNeed {
         end #original ::> TreeLightingPromise;
-        end #derive ::> DemonstrationOutput;
-        end #derive ::> CheckBeforeRelease;
+        end #derive ::> IceOnlyCooledTrays;
+        end #derive ::> SetBeforePacking;
     }
-    #derivation connection PauseNeed {
-        end #original ::> RecoverableShow;
-        end #derive ::> ProtectedCapacity;
-        end #derive ::> SingleAcceptance;
-        end #derive ::> VerifyTrayPresentation;
+    #derivation connection HandoffNeed {
+        end #original ::> IceOnlyCooledTrays;
+        end #derive ::> CooledMeansReadyToIce;
     }
 
-    satisfy PrizeDemand by demonstration;
-    satisfy DemonstrationOutput by demonstration;
-    satisfy VerifyTrayPresentation by demonstration;
-    satisfy CheckBeforeRelease by demonstration;
-    satisfy ProtectedCapacity by demonstration.decorator.slotController;
-    satisfy SingleAcceptance by demonstration.decorator.slotController;
+    satisfy TrayRate by line;
+    satisfy CoolingFitsTheConveyor by line.ovenLine;
+    satisfy IceOnlyCooledTrays by line.icingMachine;
+    satisfy SetBeforePacking by line;
 }

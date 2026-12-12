@@ -1,209 +1,109 @@
 package GingerbreadProcess {
     private import Gingerbread::*;
-    private import ScalarValues::Boolean;
 
-    action def GrantStagingSlot {
-        doc /* Reserve one identified waiting position for the requested tray.
-             * Wait while the buffer has no available position or new grants
-             * are paused. An existing grant continues to count against capacity. */
-        in request : ReserveSlot;
-        out grant : SlotReserved;
-    }
-
-    action def BakeAndCool {
+    action def PrepareCooledTray {
+        doc /* Hearth's oven line: one tray from chilled dough to the handoff. */
         in dough : DoughBatch;
-        in emptyTray : EmptyTray;
-        in grant : SlotReserved;
-        out cooled[0..1] : CooledTray;
-        out qualityHold[0..1] : CooledTray;
-    }
+        out cooled : Tray;
 
-    action def PrepareCooledTray :> BakeAndCool {
-        doc /* Each execution prepares one identified tray. The shared slot
-             * grant is required before committing the bake. */
-
-        action sheetDough {
+        action sheetAndCut {
+            doc /* Sheet the chilled dough and cut 24 gingerbread men onto a
+                 * tray, one tray every four minutes. */
             in dough : DoughBatch;
-            out sheet : DoughSheet;
+            out cut : CutTray;
         }
-        action cutAndLoad {
-            doc /* Cut the figures and load the fixed positions in the tray.
-                 * The guide establishes the tray's leading edge. */
-            in sheet : DoughSheet;
-            in emptyTray : EmptyTray;
-            out loaded : UnbakedTray;
-        }
-        action commitBake {
-            doc /* Match the tray to its grant before starting the oven cycle. */
-            in loaded : UnbakedTray;
-            in grant : SlotReserved;
+        action bake {
+            doc /* Bake for ten minutes at 175 °C in the tunnel oven. */
+            in cut : CutTray;
             out baked : BakedTray;
         }
-        action coolOnConveyor {
-            doc /* Keep the baked figures in the identified tray on the
-                 * cooling conveyor until they reach the agreed condition. */
+        action cool {
+            doc /* Cool on the conveyor, with the fan section, until the tray
+                 * is cooled as IF-01 defines. */
             in baked : BakedTray;
-            out cooled : CooledTray;
-        }
-        action verifyReadyForIcing {
-            doc /* Release the tray to the handoff after checking cooling,
-                 * trace ID and visible damage. Retain any failed tray for review. */
-            in candidate : CooledTray;
-            out ready[0..1] : CooledTray;
-            out held[0..1] : CooledTray;
+            out cooled : Tray;
         }
 
-        flow dough to sheetDough.dough;
-        flow emptyTray to cutAndLoad.emptyTray;
-        flow grant to commitBake.grant;
-        flow sheetDough.sheet to cutAndLoad.sheet;
-        flow cutAndLoad.loaded to commitBake.loaded;
-        flow commitBake.baked to coolOnConveyor.baked;
-        flow coolOnConveyor.cooled to verifyReadyForIcing.candidate;
-        flow verifyReadyForIcing.ready to cooled;
-        flow verifyReadyForIcing.held to qualityHold;
-        first sheetDough then cutAndLoad;
-        first cutAndLoad then commitBake;
-        first commitBake then coolOnConveyor;
-        first coolOnConveyor then verifyReadyForIcing;
+        flow dough to sheetAndCut.dough;
+        flow sheetAndCut.cut to bake.cut;
+        flow bake.baked to cool.baked;
+        flow cool.cooled to cooled;
+        first sheetAndCut then bake;
+        first bake then cool;
     }
 
-    action def IceAndInspect {
-        in cooled : CooledTray;
+    action def IceCooledTray {
+        doc /* Sugar & Snow's icing machine: one tray from the handoff to
+             * iced. */
+        in cooled : Tray;
         in icing : IcingSupply;
-        in grant : SlotReserved;
-        out accepted[0..1] : TrayAccepted;
-        out saleable[0..1] : DecoratedTray;
-        out intakeHold[0..1] : CooledTray;
-        out finishHold[0..1] : DecoratedTray;
-    }
+        out iced : IcedTray;
 
-    action def DecorateAndInspectTray :> IceAndInspect {
-
-        action checkIdentityAndOrientation {
-            doc /* Check the mark, tray identity and slot grant. A rejected
-                 * presentation leaves the tray in bakery custody. */
-            in tray : CooledTray;
-            in grant : SlotReserved;
-            out valid : Boolean;
-            out checked : CooledTray;
+        action measure {
+            doc /* Scan the surface of every cookie at the infeed and record
+                 * the highest temperature on the tray. */
+            in tray : Tray;
+            out measured : Tray;
         }
-        action holdForCorrection {
-            in tray : CooledTray;
-            out held : CooledTray;
-        }
-        action stageAndAcknowledge {
-            doc /* Transfer the matching tray into its reserved conveyor zone.
-                 * A repeat presentation returns prior status without adding
-                 * another tray or creating a second acceptance. */
-            in tray : CooledTray;
-            out staged : CooledTray;
-            out acceptance : TrayAccepted;
-        }
-        action indexAtIcingHead {
-            doc /* Wait for the icing head and an authorized restart.
-                 * The tray's buffer position is free once it enters the
-                 * icing head. */
-            in staged : CooledTray;
-            out indexed : CooledTray;
+        action holdUntilCooled {
+            doc /* Keep a warm tray at the infeed stop. Repeat the full scan
+                 * and release when the highest temperature meets IF-01.
+                 * A tray that passes the first scan goes straight on. */
+            in tray : Tray;
+            out ready : Tray;
+            assert constraint readyToIce {
+                ready.maxCookieSurfaceTemperature <= lineSpec.readyToIce
+            }
         }
         action pipeIcing {
-            in tray : CooledTray;
+            doc /* Pipe two eyes, a smile and three buttons on every
+                 * gingerbread man, in three minutes and twelve seconds per
+                 * tray. */
+            in tray : Tray;
             in icing : IcingSupply;
-            out iced : DecoratedTray;
-        }
-        action inspectFinish {
-            doc /* Check presence and placement of the icing and visible
-                 * breakage. Release saleable trays and route failures to hold. */
-            in tray : DecoratedTray;
-            out approved[0..1] : DecoratedTray;
-            out held[0..1] : DecoratedTray;
+            out iced : IcedTray;
         }
 
-        flow cooled to checkIdentityAndOrientation.tray;
-        flow grant to checkIdentityAndOrientation.grant;
-        flow checkIdentityAndOrientation.checked to holdForCorrection.tray;
-        flow checkIdentityAndOrientation.checked to stageAndAcknowledge.tray;
-        flow holdForCorrection.held to intakeHold;
-        flow stageAndAcknowledge.acceptance to accepted;
-        flow stageAndAcknowledge.staged to indexAtIcingHead.staged;
-        flow indexAtIcingHead.indexed to pipeIcing.tray;
+        flow cooled to measure.tray;
+        flow measure.measured to holdUntilCooled.tray;
+        flow holdUntilCooled.ready to pipeIcing.tray;
         flow icing to pipeIcing.icing;
-        flow pipeIcing.iced to inspectFinish.tray;
-        flow inspectFinish.approved to saleable;
-        flow inspectFinish.held to finishHold;
-        decide intakeDecision;
-        if checkIdentityAndOrientation.valid then stageAndAcknowledge;
-        else holdForCorrection;
-        first checkIdentityAndOrientation then intakeDecision;
-        first stageAndAcknowledge then indexAtIcingHead;
-        first indexAtIcingHead then pipeIcing;
-        first pipeIcing then inspectFinish;
+        flow pipeIcing.iced to iced;
+        first measure then holdUntilCooled;
+        first holdUntilCooled then pipeIcing;
     }
 
-    action def ProduceMarketTray {
-        doc /* One traversal for one tray of the market order. The four-tray
-             * rehearsal admits multiple trays into different stages. */
-        in order : MarketOrder;
+    action def MakeGingerbread {
+        doc /* From dough to a packed tray. Sam's kitchen mixes and chills
+             * the dough the night before and lets the icing set before
+             * packing. */
         in dough : DoughBatch;
-        in emptyTray : EmptyTray;
         in icing : IcingSupply;
-        out finished[0..1] : DecoratedTray;
+        out iced : IcedTray;
+        out packed : PackedTray;
 
-        action requestSlot {
-            in order : MarketOrder;
-            out request : ReserveSlot;
+        action mixAndChill {
+            doc /* Mix the dough and chill it overnight. */
+            in dough : DoughBatch;
+            out chilled : DoughBatch;
         }
-        action grantSlot : GrantStagingSlot;
-        action bakeAndCool : BakeAndCool;
-        action decorateAndInspect : IceAndInspect;
-        action releaseForMarket {
-            in approved : DecoratedTray;
-            out released : DecoratedTray;
+        action prepare : PrepareCooledTray;
+        action ice : IceCooledTray;
+        action setAndPack {
+            doc /* Let the royal icing set for an hour, then pack the tray. */
+            in iced : IcedTray;
+            out packed : PackedTray;
         }
 
-        flow order to requestSlot.order;
-        flow requestSlot.request to grantSlot.request;
-        flow grantSlot.grant to bakeAndCool.grant;
-        flow grantSlot.grant to decorateAndInspect.grant;
-        flow dough to bakeAndCool.dough;
-        flow emptyTray to bakeAndCool.emptyTray;
-        flow bakeAndCool.cooled to decorateAndInspect.cooled;
-        flow icing to decorateAndInspect.icing;
-        flow decorateAndInspect.saleable to releaseForMarket.approved;
-        flow releaseForMarket.released to finished;
-        first requestSlot then grantSlot;
-        first grantSlot then bakeAndCool;
-        first bakeAndCool then decorateAndInspect;
-        first decorateAndInspect then releaseForMarket;
-    }
-
-    action def ProduceTrayWithBothMachines :> ProduceMarketTray {
-        action :>> bakeAndCool : PrepareCooledTray;
-        action :>> decorateAndInspect : DecorateAndInspectTray;
-    }
-
-    action def RecoverFromIcingPause {
-        doc /* Target procedure for a nozzle interruption. Committed trays
-             * may still enter their reserved places while icing is stopped. */
-        in interruption : PauseDecorator;
-        out restart : ResumeDecorator;
-        action freezeNewGrants {
-            in interruption : PauseDecorator;
-        }
-        action clearNozzle;
-        action checkIcingAndReconcileTrayIds {
-            doc /* Match grants, physical trays and previous acknowledgements.
-                 * Resolve mismatches and pass the restart check before
-                 * reopening the handoff. */
-        }
-        action resumeAndRestoreGrants {
-            out restart : ResumeDecorator;
-        }
-        flow interruption to freezeNewGrants.interruption;
-        flow resumeAndRestoreGrants.restart to restart;
-        first freezeNewGrants then clearNozzle;
-        first clearNozzle then checkIcingAndReconcileTrayIds;
-        first checkIcingAndReconcileTrayIds then resumeAndRestoreGrants;
+        flow dough to mixAndChill.dough;
+        flow mixAndChill.chilled to prepare.dough;
+        flow prepare.cooled to ice.cooled;
+        flow icing to ice.icing;
+        flow ice.iced to iced;
+        flow ice.iced to setAndPack.iced;
+        flow setAndPack.packed to packed;
+        first mixAndChill then prepare;
+        first prepare then ice;
+        first ice then setAndPack;
     }
 }

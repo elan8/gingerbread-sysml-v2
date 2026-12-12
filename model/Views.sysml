@@ -5,36 +5,27 @@ package GingerbreadViews {
         expose GingerbreadContext::BakeryLineContext;
     }
     view useCases : GeneralView {
-        expose GingerbreadContext::SupplyOpeningOrder;
-        expose GingerbreadContext::CommissionSharedHandoff;
-        expose GingerbreadContext::ResumeAfterIcingPause;
-        expose GingerbreadContext::ResolveTrayDiscrepancy;
+        expose GingerbreadContext::SupplyTreeLightingOrder;
+        expose GingerbreadContext::RunDailyProduction;
+        expose GingerbreadContext::HoldWarmTray;
+        expose GingerbreadContext::CommissionHandoff;
     }
     view machineDecomposition : InterconnectionView {
-        expose Gingerbread::BakingMachine;
-        expose Gingerbread::DecoratingMachine;
+        expose Gingerbread::OvenLine;
+        expose Gingerbread::IcingMachine;
     }
     view lineProcess : ActionFlowView {
-        expose GingerbreadProcess::ProduceMarketTray;
+        expose GingerbreadProcess::MakeGingerbread;
     }
-    view bakerProcess : ActionFlowView {
+    view ovenLineProcess : ActionFlowView {
         expose GingerbreadProcess::PrepareCooledTray;
     }
-    view decoratorProcess : ActionFlowView {
-        expose GingerbreadProcess::DecorateAndInspectTray;
-    }
-    view icingPause : ActionFlowView {
-        expose GingerbreadProcess::RecoverFromIcingPause;
-    }
-    view reservationState : StateTransitionView {
-        expose GingerbreadControl::HandoffController::protocol;
+    view icingProcess : ActionFlowView {
+        expose GingerbreadProcess::IceCooledTray;
     }
     view envelopeArrow : InterconnectionView {
-        expose Gingerbread::DemonstrationLine::baker;
-        expose Gingerbread::DemonstrationLine::decorator;
-        expose Gingerbread::DemonstrationLine::handoff;
-    }
-    view handoffSequence : SequenceView {
-        expose GingerbreadInteraction::ReservedTrayThroughPause;
+        expose Gingerbread::ProductionLine::ovenLine;
+        expose Gingerbread::ProductionLine::icingMachine;
+        expose Gingerbread::ProductionLine::handoff;
     }
 }
